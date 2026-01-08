@@ -1,0 +1,208 @@
+services:
+  # ============================================
+  # POSTGRESQL DATABASES
+  # ============================================
+  
+  postgres-auth:
+    image: postgres:15-alpine
+    container_name: postgres-auth
+    environment:
+      POSTGRES_DB: hospital_auth
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-auth-data:/var/lib/postgresql/data
+    networks:
+      - hospital-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  postgres-patients:
+    image: postgres:15-alpine
+    container_name: postgres-patients
+    environment:
+      POSTGRES_DB: hospital_patients
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-patients-data:/var/lib/postgresql/data
+    networks:
+      - hospital-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  postgres-doctors:
+    image: postgres:15-alpine
+    container_name: postgres-doctors
+    environment:
+      POSTGRES_DB: hospital_doctors
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5434:5432"
+    volumes:
+      - postgres-doctors-data:/var/lib/postgresql/data
+    networks:
+      - hospital-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+
+
+  # ============================================
+  # BACKEND SERVICES
+  # ============================================
+
+  auth-service:
+    build: ./1-auth_service
+    container_name: auth-service
+    ports:
+      - "8001:8001"
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres-auth:5432/hospital_auth
+    depends_on:
+      postgres-auth:
+        condition: service_healthy
+    networks:
+      - hospital-network
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  patient-service:
+    build: ./2-patient-service
+    container_name: patient-service
+    ports:
+      - "8002:8002"
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres-patients:5432/hospital_patients
+      AUTH_SERVICE_URL: http://auth-service:8001
+    depends_on:
+      postgres-patients:
+        condition: service_healthy
+    networks:
+      - hospital-network
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  doctor-service:
+    build: ./3-doctor-service
+    container_name: doctor-service
+    ports:
+      - "8003:8003"
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres-doctors:5432/hospital_doctors
+      AUTH_SERVICE_URL: http://auth-service:8001
+    depends_on:
+      postgres-doctors:
+        condition: service_healthy
+    networks:
+      - hospital-network
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+
+
+  # ============================================
+  # API GATEWAY
+  # ============================================
+
+  api-gateway:
+    build: ./api-gateway
+    container_name: api-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      AUTH_SERVICE_URL: http://auth-service:8001
+      PATIENT_SERVICE_URL: http://patient-service:8002
+      DOCTOR_SERVICE_URL: http://doctor-service:8003
+
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      patient-service:
+        condition: service_healthy
+      doctor-service:
+        condition: service_healthy
+
+    networks:
+      - hospital-network
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # ============================================
+  # FRONTEND
+  # ============================================
+
+  frontend:
+    image: nginx:alpine
+    container_name: frontend
+    ports:
+      - "3000:80"
+    volumes:
+      - ./frontend:/usr/share/nginx/html:ro
+    networks:
+      - hospital-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:80"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+# ============================================
+# VOLUMES
+# ============================================
+
+volumes:
+  postgres-auth-data:
+    driver: local
+  postgres-patients-data:
+    driver: local
+  postgres-doctors-data:
+    driver: local
+
+
+# ============================================
+# NETWORKS
+# ============================================
+
+networks:
+  hospital-network:
+    driver: bridge
+    name: hospital-network
